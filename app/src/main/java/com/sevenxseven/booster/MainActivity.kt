@@ -1,6 +1,5 @@
 package com.sevenxseven.booster
 
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -17,16 +16,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import rikka.shizuku.Shizuku
-import java.util.concurrent.Executors
 
 private data class Game(val name: String, val packageName: String)
+private data class ButtonProfile(val id: String, val title: String)
 
 class MainActivity : ComponentActivity() {
     private val games = listOf(
         Game("Free Fire", "com.dts.freefireth"),
         Game("Free Fire MAX", "com.dts.freefiremax")
     )
-    private val worker = Executors.newSingleThreadExecutor()
+    private val buttonProfiles = listOf(
+        ButtonProfile("fire", "Disparo"),
+        ButtonProfile("scope", "Mira"),
+        ButtonProfile("joystick", "Joystick"),
+        ButtonProfile("jump", "Saltar"),
+        ButtonProfile("crouch", "Agacharse"),
+        ButtonProfile("reload", "Recargar"),
+        ButtonProfile("weapon", "Cambiar arma")
+    )
     private var shizukuReady by mutableStateOf(false)
     private var shizukuGranted by mutableStateOf(false)
     private var statusMessage by mutableStateOf("Comprobando Shizuku…")
@@ -34,18 +41,14 @@ class MainActivity : ComponentActivity() {
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == REQUEST_CODE) {
             shizukuGranted = grantResult == PackageManager.PERMISSION_GRANTED
-            statusMessage = if (shizukuGranted) "Permiso concedido. Shizuku está listo." else "Permiso de Shizuku denegado."
+            statusMessage = if (shizukuGranted) "Permiso concedido." else "Permiso denegado."
         }
     }
-
-    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        refreshShizukuState()
-    }
-
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshShizukuState() }
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         shizukuReady = false
         shizukuGranted = false
-        statusMessage = "Shizuku se desconectó. Inicia el servicio e inténtalo otra vez."
+        statusMessage = "Shizuku se desconectó."
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,107 +60,139 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("profiles", MODE_PRIVATE)
         val installed = games.filter {
-            try {
-                packageManager.getPackageInfo(it.packageName, PackageManager.GET_ACTIVITIES)
-                true
-            } catch (_: Exception) { false }
+            try { packageManager.getPackageInfo(it.packageName, PackageManager.GET_ACTIVITIES); true }
+            catch (_: Exception) { false }
         }
 
         setContent {
-            var selected by remember { mutableStateOf(installed.firstOrNull()) }
-            var resultMessage by remember { mutableStateOf("Aún no se ha aplicado ningún ajuste.") }
+            var selectedGame by remember { mutableStateOf(installed.firstOrNull()) }
+            var selectedButton by remember { mutableStateOf("fire") }
+            var sensitivityX by remember { mutableFloatStateOf(1f) }
+            var sensitivityY by remember { mutableFloatStateOf(1f) }
+            var acceleration by remember { mutableStateOf(false) }
+            var enabled by remember { mutableStateOf(true) }
+            var savedMessage by remember { mutableStateOf("Selecciona un botón para configurar su perfil.") }
 
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFFB7C4D8),
-                    background = Color(0xFF090B10),
-                    surface = Color(0xFF151922)
-                )
-            ) {
-                Surface(Modifier.fillMaxSize(), color = Color(0xFF090B10)) {
+            fun loadProfile(game: Game?, buttonId: String) {
+                if (game == null) return
+                val key = "${game.packageName}_$buttonId"
+                sensitivityX = prefs.getFloat("${key}_x", 1f)
+                sensitivityY = prefs.getFloat("${key}_y", 1f)
+                acceleration = prefs.getBoolean("${key}_accel", false)
+                enabled = prefs.getBoolean("${key}_enabled", true)
+            }
+
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF8EDBFF),
+                background = Color(0xFF090D14),
+                surface = Color(0xFF151E2B)
+            )) {
+                Surface(Modifier.fillMaxSize(), color = Color(0xFF090D14)) {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(13.dp)
                     ) {
-                        Text("7xBooster", fontSize = 29.sp, fontWeight = FontWeight.Black, color = Color.White)
-                        Text("CONTROL DEL DISPOSITIVO", color = Color(0xFF8D9AAF), fontSize = 11.sp, letterSpacing = 2.sp)
+                        Text("7xBooster", fontSize = 30.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        Text("BUTTON CONTROL  ·  PERFILES POR JUEGO", color = Color(0xFF8EDBFF), fontSize = 10.sp, letterSpacing = 1.5.sp)
 
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Conexión Shizuku", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF151E2B))) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Text("SHIZUKU", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text(
                                     when {
-                                        !shizukuReady -> "Servicio no conectado"
-                                        shizukuGranted -> "Conectado · permiso autorizado"
-                                        else -> "Conectado · falta autorizar 7xBooster"
+                                        !shizukuReady -> "Servicio desconectado"
+                                        shizukuGranted -> "Conectado · permiso concedido"
+                                        else -> "Conectado · falta permiso"
                                     },
-                                    color = if (shizukuReady && shizukuGranted) Color(0xFF9ED6AE) else Color(0xFFE6C78A)
+                                    color = if (shizukuReady && shizukuGranted) Color(0xFF9ED6AE) else Color(0xFFFFD18A)
                                 )
-                                Text(statusMessage, color = Color(0xFF9AA7B8), fontSize = 12.sp)
+                                Text(statusMessage, color = Color.LightGray, fontSize = 12.sp)
                                 Button(
                                     onClick = { requestShizukuPermission() },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = shizukuReady && !shizukuGranted
-                                ) { Text(if (shizukuReady) "AUTORIZAR 7xBOOSTER" else "ABRE SHIZUKU Y ACTIVA EL SERVICIO") }
+                                    enabled = shizukuReady && !shizukuGranted,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("AUTORIZAR SHIZUKU") }
                             }
                         }
 
-                        Text("Tus juegos", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        if (installed.isEmpty()) {
-                            Text("No se detectó Free Fire ni Free Fire MAX.", color = Color.LightGray)
-                        } else {
-                            installed.forEach { game ->
-                                Card(
-                                    onClick = { selected = game },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (selected == game) Color(0xFF263244) else Color(0xFF151922)
-                                    )
-                                ) {
-                                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(game.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                            Text("Perfil seleccionado", color = Color(0xFF9AA7B8), fontSize = 12.sp)
-                                        }
-                                        if (selected == game) Text("ACTIVO", color = Color(0xFFB7C4D8), fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-
-                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF151922))) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Pantalla", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    "Aplica el máximo refresco que el panel del teléfono anuncie como compatible. Esto cambia la fluidez visual; no aumenta la sensibilidad táctil ni modifica Free Fire.",
-                                    color = Color(0xFF9AA7B8), fontSize = 12.sp
+                        Text("Selecciona juego", color = Color.White, fontWeight = FontWeight.Bold)
+                        installed.forEach { game ->
+                            OutlinedButton(
+                                onClick = { selectedGame = game; loadProfile(game, selectedButton) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = if (selectedGame == game) Color(0xFF8EDBFF) else Color.White
                                 )
+                            ) { Text(if (selectedGame == game) "✓  ${game.name}" else game.name) }
+                        }
+
+                        Text("BOTONES DEL HUD", color = Color(0xFF8EDBFF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        buttonProfiles.chunked(2).forEach { rowButtons ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowButtons.forEach { item ->
+                                    val active = selectedButton == item.id
+                                    OutlinedButton(
+                                        onClick = { selectedButton = item.id; loadProfile(selectedGame, item.id) },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (active) Color(0xFF203B50) else Color.Transparent,
+                                            contentColor = Color.White
+                                        )
+                                    ) { Text(item.title) }
+                                }
+                                if (rowButtons.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF151E2B))) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val buttonName = buttonProfiles.firstOrNull { it.id == selectedButton }?.title ?: "Botón"
+                                Text("Ajustes: $buttonName", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Perfil activado", color = Color.White, modifier = Modifier.weight(1f))
+                                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                                }
+                                Text("Sensibilidad X  ·  ${"%.2f".format(sensitivityX)}", color = Color(0xFFB9C7D8))
+                                Slider(value = sensitivityX, onValueChange = { sensitivityX = it }, valueRange = 0.25f..3f)
+                                Text("Sensibilidad Y  ·  ${"%.2f".format(sensitivityY)}", color = Color(0xFFB9C7D8))
+                                Slider(value = sensitivityY, onValueChange = { sensitivityY = it }, valueRange = 0.25f..3f)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Aceleración táctil", color = Color.White)
+                                        Text("Perfil individual del botón", color = Color.Gray, fontSize = 11.sp)
+                                    }
+                                    Switch(checked = acceleration, onCheckedChange = { acceleration = it })
+                                }
                                 Button(
                                     onClick = {
-                                        val maxRate = windowManager.defaultDisplay.supportedModes.maxOfOrNull { it.refreshRate } ?: 60f
-                                        applyRefreshRate(maxRate) { resultMessage = it }
+                                        val game = selectedGame
+                                        if (game != null) {
+                                            val key = "${game.packageName}_$selectedButton"
+                                            prefs.edit()
+                                                .putFloat("${key}_x", sensitivityX)
+                                                .putFloat("${key}_y", sensitivityY)
+                                                .putBoolean("${key}_accel", acceleration)
+                                                .putBoolean("${key}_enabled", enabled)
+                                                .apply()
+                                            savedMessage = "Perfil de $buttonName guardado para ${game.name}."
+                                        } else savedMessage = "Instala y selecciona un juego primero."
                                     },
-                                    enabled = shizukuReady && shizukuGranted,
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("APLICAR MÁXIMO REFRESCO COMPATIBLE") }
-                                Text(resultMessage, color = Color(0xFFB7C4D8), fontSize = 12.sp)
+                                ) { Text("GUARDAR PERFIL") }
+                                Text(savedMessage, color = Color(0xFF9ED6AE), fontSize = 12.sp)
                             }
-                        }
-
-                        selected?.let { game ->
-                            OutlinedButton(
-                                onClick = {
-                                    prefs.edit().putString("last_game", game.packageName).apply()
-                                    packageManager.getLaunchIntentForPackage(game.packageName)?.let { startActivity(it) }
-                                },
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
-                            ) { Text("ABRIR ${game.name}") }
                         }
 
                         Text(
-                            "La sensibilidad real del panel depende del firmware y del controlador táctil. 7xBooster no inventa un ajuste táctil si Xiaomi/Android no lo expone.",
-                            color = Color(0xFF778397), fontSize = 11.sp, lineHeight = 16.sp
+                            "IMPORTANTE: esta versión guarda perfiles independientes. Todavía no modifica los toques dentro de Free Fire. Android no ofrece a una app externa una API pública para cambiar la sensibilidad de cada botón del HUD; Shizuku por sí solo no elimina esa limitación.",
+                            color = Color(0xFFFFD18A), fontSize = 11.sp, lineHeight = 16.sp
                         )
+                        selectedGame?.let { game ->
+                            Button(
+                                onClick = { packageManager.getLaunchIntentForPackage(game.packageName)?.let { startActivity(it) } },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("ABRIR ${game.name}") }
+                        }
                     }
                 }
             }
@@ -170,50 +205,23 @@ class MainActivity : ComponentActivity() {
             try { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED } catch (_: Exception) { false }
         } else false
         statusMessage = when {
-            !shizukuReady -> "Inicia Shizuku desde su propia aplicación."
-            shizukuGranted -> "Permiso concedido. Shizuku está listo."
-            else -> "Conexión detectada. Autoriza el permiso para continuar."
+            !shizukuReady -> "Inicia el servicio desde Shizuku."
+            shizukuGranted -> "Permiso concedido a 7xBooster."
+            else -> "Autoriza 7xBooster para continuar."
         }
     }
 
     private fun requestShizukuPermission() {
         try {
-            if (Shizuku.isPreV11()) {
-                statusMessage = "Tu versión de Shizuku es antigua. Actualízala para continuar."
-            } else {
-                Shizuku.requestPermission(REQUEST_CODE)
-            }
-        } catch (_: Exception) {
-            statusMessage = "No se pudo solicitar el permiso. Comprueba que Shizuku siga activo."
-        }
-    }
-
-    private fun applyRefreshRate(rate: Float, onResult: (String) -> Unit) {
-        val safeRate = rate.coerceIn(60f, 240f)
-        worker.execute {
-            try {
-                val command = "settings put system peak_refresh_rate $safeRate; settings put system min_refresh_rate 60.0; settings get system peak_refresh_rate"
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-                val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-                val exitCode = process.waitFor()
-                runOnUiThread {
-                    onResult(
-                        if (exitCode == 0 && output.isNotBlank() && output != "null")
-                            "Ajuste enviado y lectura del sistema: $output Hz. Si el sistema lo limita, puede no mantenerse."
-                        else "Android no confirmó el cambio. Tu fabricante puede bloquear este ajuste."
-                    )
-                }
-            } catch (e: Exception) {
-                runOnUiThread { onResult("No se pudo aplicar: ${e.message ?: "error de Shizuku"}") }
-            }
-        }
+            if (Shizuku.isPreV11()) statusMessage = "Actualiza Shizuku."
+            else Shizuku.requestPermission(REQUEST_CODE)
+        } catch (_: Exception) { statusMessage = "No se pudo solicitar el permiso." }
     }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permissionListener)
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
-        worker.shutdown()
         super.onDestroy()
     }
 
